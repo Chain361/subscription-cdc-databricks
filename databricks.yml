@@ -11,6 +11,12 @@ variables:
 targets:
   main:
     default: true
+    resources:
+      pipelines:
+        subscription_cdc:
+          notifications: # only here: in test, failing is normal
+            - email_recipients: ["${workspace.current_user.userName}"] # whoever deploys it
+              alerts: [on-update-failure]
   test: # a full copy for trying changes, chosen with DATABRICKS_BUNDLE_TARGET=test
     variables:
       schema: subscription_cdc_test
