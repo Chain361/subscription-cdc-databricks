@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from confluent_kafka import Consumer, KafkaException, TopicPartition
 
 HERE = pathlib.Path(__file__).parent
-GROUP = "databricks"  # the name Kafka keeps our position under
+GROUP = None  # the name Kafka keeps our position under, set by find_pipeline()
 TOPIC, PARTITION = "cdc.changes", 0  # connector.json puts all tables in one topic with one partition
 
 
@@ -78,19 +78,27 @@ def upload(folder):
         # The time keeps names unique even after Kafka is reset and its offsets start at 0 again.
         send(f"{datetime.now(UTC):%Y%m%dT%H%M%S%f}_{start}-{end - 1}.json", lines, folder)
         commit(consumer, end)
-        print(f"Uploaded {len(lines)} changes", flush=True)
+        print(f"Uploaded {len(lines)} changes to {folder}", flush=True)
     finally:
         consumer.close()
 
 
-def pipeline():
-    """The settings of the deployed pipeline, from databricks.yml."""
+def find_pipeline():
+    """The settings of the deployed pipeline. Also picks the position in Kafka that belongs to it.
+
+    So the test and main targets each get every change, and a pipeline that was deleted and made again starts from the first.
+    """
+    global GROUP
     summary = json.loads(databricks("bundle", "summary", "-o", "json", stdout=subprocess.PIPE))
-    return summary["resources"]["pipelines"]["subscription_cdc"]
+    pipeline = summary["resources"]["pipelines"]["subscription_cdc"]
+    if "id" not in pipeline:
+        sys.exit('FAILED: the pipeline does not exist yet, run "databricks bundle deploy" first')
+    GROUP = f"databricks-{pipeline['id']}"
+    return pipeline
 
 
 def main():
-    upload(pipeline()["parameters"]["landing_folder"])
+    upload(find_pipeline()["parameters"]["landing_folder"])
     # Also when nothing is new: the last run may have stopped between the upload and this line.
     databricks("bundle", "run", "subscription_cdc")
 

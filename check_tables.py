@@ -155,7 +155,7 @@ def check_generator_steps(made, new_rows):
 
 
 def main():
-    pipeline = upload.pipeline()
+    pipeline = upload.find_pipeline()
     schema, folder = f"{pipeline['catalog']}.{pipeline['schema']}", pipeline["parameters"]["landing_folder"]
     wait_for(connector_ready, 'the connector (is "docker compose up -d" done?)')
     first, end = position()

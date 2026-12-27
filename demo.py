@@ -26,7 +26,7 @@ def update():
 
 
 def main():
-    pipeline = upload.pipeline()
+    pipeline = upload.find_pipeline()
     schema = f"{pipeline['catalog']}.{pipeline['schema']}"
     gold = f"{schema}.fact_subscription_lifecycle"
 

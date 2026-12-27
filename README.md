@@ -103,11 +103,45 @@ Docker needs about 3 GB of memory. The commands are for PowerShell.
 
 `docker compose stop` pauses the containers and keeps the data.
 
-To delete everything, run both commands. Never delete only one side: Kafka and Databricks would no longer match.
+To delete everything, run both commands. Never delete only the containers: a new Postgres would not match the tables on Databricks.
 
 ```powershell
 databricks bundle destroy
 docker compose down -v
+```
+
+## Try a change safely
+
+The `test` target in `databricks.yml` is a second, separate copy of the Databricks side: its own schema (`subscription_cdc_test`),
+folder and pipeline. It gets the same changes from Kafka, so you can try new SQL without touching the real tables.
+
+1. Choose the test copy. This counts for every command in this terminal window, until you close it or do step 4.
+
+   ```powershell
+   $env:DATABRICKS_BUNDLE_TARGET = "test"
+   ```
+
+2. Edit the SQL in `pipeline/`, then deploy and check it. The check compares the test tables with Postgres.
+
+   ```powershell
+   databricks bundle deploy
+   uv run check_tables.py
+   ```
+
+3. Repeat step 2 until all checks pass.
+4. Go back to the real tables, and deploy the change there.
+
+   ```powershell
+   Remove-Item Env:DATABRICKS_BUNDLE_TARGET
+   databricks bundle deploy
+   uv run upload.py
+   ```
+
+`upload.py` prints the folder it sends to, so you can see which copy you are using. Both copies share one Postgres and the same daily limit.
+You can delete the test copy at any time. The next deploy builds it again, and it gets every change from the start:
+
+```powershell
+databricks bundle destroy -t test
 ```
 
 ## Ask the questions

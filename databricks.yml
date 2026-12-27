@@ -11,6 +11,13 @@ variables:
 targets:
   main:
     default: true
+  test: # a full copy for trying changes, chosen with DATABRICKS_BUNDLE_TARGET=test
+    variables:
+      schema: subscription_cdc_test
+    resources:
+      pipelines:
+        subscription_cdc:
+          name: subscription-cdc-test
 
 resources:
   schemas:
