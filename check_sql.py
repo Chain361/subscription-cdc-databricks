@@ -74,11 +74,10 @@ CASES = {
     "a status nobody decided on": (BROKEN, START + [subscription("c", 101, "paused")], ["changes.known_status"]),
     "no status": (BROKEN, START + [subscription("c", 101, None)], ["changes.known_status"]),
     "a customer that never arrived": (BROKEN, START + [subscription("c", 101, "trial", customer_id=99)],
-        ["fact_subscription_lifecycle.known_customer", "subscriptions_current.known_customer"]),
+        ["fact_subscription_lifecycle.known_customer"]),
     "a paying subscription moves to a plan that never arrived": (BROKEN, START + [
         subscription("c", 101, "active"), subscription("u", 102, "active", plan_id=99),
-    ], ["fact_subscription_lifecycle.known_mrr", "fact_subscription_lifecycle.known_plan",
-        "subscriptions_current.known_plan"]),
+    ], ["fact_subscription_lifecycle.known_mrr", "fact_subscription_lifecycle.known_plan"]),
     "a billing period nobody decided on": (BROKEN, START + [
         plan("c", 101, 3, "weekly"), subscription("c", 102, "active", plan_id=3),
     ], ["fact_subscription_lifecycle.known_mrr"]),

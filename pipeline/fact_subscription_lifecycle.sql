@@ -18,7 +18,9 @@ CREATE OR REFRESH MATERIALIZED VIEW fact_subscription_lifecycle (
     CONSTRAINT known_mrr EXPECT (mrr IS NOT NULL AND mrr_delta IS NOT NULL) ON VIOLATION FAIL UPDATE
 )
 COMMENT 'Gold: one row per step in the life of a subscription, with what it did to MRR'
-REFRESH POLICY FULL -- see subscriptions_current.sql
+-- Always calculate the whole table. With an incremental refresh, rules on joined columns failed on good data:
+-- a new subscription on a new plan was treated as one with an unknown plan.
+REFRESH POLICY FULL
 AS
 WITH prices AS (
     -- Includes deleted plans: old subscriptions still need their price. A price never changes, so the newest row is enough.

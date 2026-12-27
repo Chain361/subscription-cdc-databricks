@@ -224,8 +224,8 @@ its last good version.
 | ----------------------------- | --------------------------------------------------------------------- |
 | `raw_events`                  | Every line in a file can be read                                      |
 | `changes`                     | Every event is complete, and every subscription status is a known one |
-| `subscriptions_current`       | The customer and the plan exist                                       |
-| `fact_subscription_lifecycle` | The customer, the plan and the MRR are known                          |
+| `subscriptions_current`       | The customer and the plan are filled in                               |
+| `fact_subscription_lifecycle` | The customer and the plan exist, and the MRR is known                 |
 
 **On demand**, three checks try to break the pipeline. Run them one at a time: `uv run check_upload.py`, and so on.
 
@@ -250,7 +250,8 @@ SQL: run the other two checks yourself after changing anything in `pipeline/`.
 | Bronze keeps each event as text                           | A new column in Postgres cannot break loading                               | The next table has to unpack the text                           |
 | Order by log position, not by `updated_at`                | Two updates can have the same time                                          | None that matters here                                          |
 | A broken rule stops the update                            | Old numbers are safer than wrong ones                                       | One bad event blocks new data until someone fixes it            |
-| `subscriptions_current` and Gold are always recalculated  | With incremental updates, the rules on joined tables failed on good data    | Slower as data grows. Fine up to a few million events           |
+| Only Gold checks that customers and plans exist           | Silver needs no joins, so Databricks can update only what changed           | Silver can show a subscription whose customer or plan is missing |
+| Gold is always recalculated                               | With incremental updates, the rules on joined tables failed on good data    | Slower as data grows. Fine up to a few million events           |
 
 Limits to know about:
 
