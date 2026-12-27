@@ -187,6 +187,13 @@ GROUP BY event_type
 ORDER BY mrr_change DESC
 ```
 
+## Monitoring
+
+Databricks emails whoever deployed the project when an update of the real tables fails. The test copy sends no emails.
+To see which rule stopped the update, open **Jobs & Pipelines > subscription-cdc** in Databricks.
+
+`check_tables.py` sends a bad event on purpose, so running it on the real tables sends one email too.
+
 ## MRR rules
 
 MRR here means **contracted** MRR: what subscriptions should pay per month, not what was billed.
