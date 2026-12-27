@@ -1,0 +1,44 @@
+# Everything this project owns on Databricks. Create or update it with: databricks bundle deploy
+bundle:
+  name: subscription-cdc
+
+variables:
+  catalog:
+    default: workspace # the catalog every Free Edition workspace starts with
+  schema:
+    default: subscription_cdc
+
+targets:
+  main:
+    default: true
+
+resources:
+  schemas:
+    cdc:
+      catalog_name: ${var.catalog}
+      name: ${var.schema}
+      comment: Subscription changes from Postgres, from raw events to MRR
+
+  volumes:
+    landing:
+      catalog_name: ${var.catalog}
+      schema_name: ${resources.schemas.cdc.name}
+      name: landing
+      comment: Files from upload.py, one Postgres change per line
+
+  pipelines:
+    subscription_cdc:
+      name: subscription-cdc
+      catalog: ${var.catalog}
+      schema: ${resources.schemas.cdc.name}
+      serverless: true
+      continuous: false # runs only when upload.py starts it
+      root_path: ./pipeline
+      libraries:
+        - glob: { include: ./pipeline/** }
+      parameters:
+        landing_folder: /Volumes/${var.catalog}/${var.schema}/${resources.volumes.landing.name}
+      configuration:
+        # Bad data fails the same way every time, so retries would only spend the free daily quota.
+        pipelines.numUpdateRetryAttempts: "0"
+        pipelines.maxFlowRetryAttempts: "0"

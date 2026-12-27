@@ -1,0 +1,23 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "database.hostname": "postgres",
+  "database.port": "5432",
+  "database.user": "postgres",
+  "database.password": "dev_only_password",
+  "database.dbname": "app",
+  "plugin.name": "pgoutput",
+  "publication.autocreate.mode": "filtered",
+  "topic.prefix": "cdc",
+  "table.include.list": "public.plans,public.customers,public.subscriptions",
+  "tombstones.on.delete": "false",
+  "transforms": "one_topic",
+  "transforms.one_topic.type": "org.apache.kafka.connect.transforms.RegexRouter",
+  "transforms.one_topic.regex": "cdc\\.public\\..*",
+  "transforms.one_topic.replacement": "cdc.changes",
+  "topic.creation.default.partitions": "1",
+  "topic.creation.default.replication.factor": "1",
+  "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "key.converter.schemas.enable": "false",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false"
+}
