@@ -1,0 +1,27 @@
+# Runs on every pull request and every change to main: no change may be lost, even when upload.py or Debezium crashes.
+# It needs no Databricks login, so it does not test the SQL. For that, run check_sql.py and check_tables.py yourself.
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Fixed versions by commit, so nobody can change what runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - run: uv run python -m compileall -q *.py
+      - run: docker compose --profile tools build
+      - run: docker compose up -d
+      - run: uv run check_upload.py
+      - if: failure()
+        run: docker compose logs --tail 100

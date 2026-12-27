@@ -1,5 +1,7 @@
 # Subscription CDC Pipeline on Databricks
 
+[![check](https://github.com/Chain361/subscription-cdc-databricks/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/Chain361/subscription-cdc-databricks/actions/workflows/check.yml)
+
 Turns a subscription company's live Postgres database into Databricks tables that teams can trust, and proves that the
 numbers are correct. CDC (change data capture) means that every insert, update and delete is copied, not only the latest state.
 
@@ -228,6 +230,9 @@ its last good version.
 
 `check_upload.py` and `check_tables.py` add made-up changes to Postgres.
 
+**On every change to the code**, GitHub runs `check_upload.py` on its own computers. It has no Databricks login, so it does not test the
+SQL: run the other two checks yourself after changing anything in `pipeline/`.
+
 ## Decisions
 
 | Decision                                                  | Why                                                                         | Downside we accept                                              |
@@ -258,3 +263,4 @@ Limits to know about:
 | `generator.py`                                       | Makes realistic changes in Postgres                        |
 | `demo.py`                                            | Follows one customer                                       |
 | `check_*.py`                                         | The checks                                                 |
+| `.github/workflows/check.yml`                        | What GitHub runs on every change                           |
