@@ -1,4 +1,4 @@
-"""Proves that Silver and Gold match Postgres, that old events change nothing, and that a bad event cannot reach them.
+"""Proves that Silver and Gold match Postgres, that old events change nothing, and that a bad event is reported and skipped.
 
 Run: uv run check_tables.py   (5 to 7 minutes, because it updates the real tables three or four times)
 
@@ -181,39 +181,43 @@ def main():
         assert found == steps, f"wrong steps for the hard cases: {found}"
         print(f"OK  the {len(new)} new steps in Gold are the ones that were made, hard cases included", flush=True)
 
-        # 2. Old events arrive again, together with one bad event.
-        # The bad one skips Kafka, because Kafka cannot delete a single event afterwards.
-        old = read_kafka(0, min(200, start)) + read_kafka(start, position()[1])
-        replay(old)
-        bad = {"op": "u", "source": {"table": "subscriptions", "lsn": 2**60, "ts_ms": 1790000000000}, "before": None,
-               "after": {"subscription_id": active, "customer_id": customer, "plan_id": annual, "status": "paused"}}
-        name = f"bad-event-check_{uuid.uuid4()}.json"
-        try:
-            upload.send(name, [json.dumps({"kafka_offset": -1, "event": json.dumps(bad)})], folder)
-            code, output = run_upload()
-            assert code == 1 and "known_status" in output, f"the bad event did not stop the update:\n{output[-3000:]}"
-            assert read_tables(schema) == (silver, gold), "Silver or Gold changed, although the update failed"
-            print("OK  a bad event stopped the update with a clear error. Silver and Gold did not change", flush=True)
-        finally:
-            upload.databricks("fs", "rm", f"dbfs:{folder}/{name}", stdout=subprocess.DEVNULL)
-            query(f"DELETE FROM {schema}.raw_events WHERE file_name = '{name}'")
     finally:
-        sql(cleanup)  # real changes, made while the update is blocked
-
-    # 3. Without the bad event, everything that was waiting arrives.
+        sql(cleanup)
     wait_for_change("d", plan_id=annual)
-    update_tables()
-    silver_after, gold_after = read_tables(schema)
-    compare_with_postgres(silver_after, gold_after)
-    offsets = int(query(f"SELECT count(DISTINCT kafka_offset) FROM {schema}.raw_events")[0][0][0])
-    assert offsets == position()[1], "Bronze does not hold exactly the events in Kafka"
-    print("OK  after removing it, the changes that were waiting arrived and everything matches Postgres again", flush=True)
+
+    # 2. The cleanup above, together with old events that arrive again and one bad event.
+    # The bad one skips Kafka, because Kafka cannot delete a single event afterwards.
+    old = read_kafka(0, min(200, start)) + read_kafka(start, position()[1])
+    replay(old)
+    bad = {"op": "c", "source": {"table": "subscriptions", "lsn": 2**60, "ts_ms": 1790000000000}, "before": None,
+           "after": {"subscription_id": active, "customer_id": customer, "plan_id": annual, "status": "paused"}}
+    name = f"bad-event-check_{uuid.uuid4()}.json"
+    try:
+        upload.send(name, [json.dumps({"kafka_offset": -1, "event": json.dumps(bad)})], folder)
+        code, output = run_upload()
+        assert code == 1 and "no_bad_events" in output, f"the bad event raised no alarm:\n{output[-3000:]}"
+        problems = query(f"SELECT problem, file_name FROM {schema}.bad_events")[0]
+        assert problems == [["unknown_status", name]], f"wrong bad_events: {problems}"
+        silver_after, gold_after = read_tables(schema)
+        compare_with_postgres(silver_after, gold_after)
+        print("OK  a bad event raised the alarm and was skipped. The good changes next to it arrived", flush=True)
+    finally:
+        upload.databricks("fs", "rm", f"dbfs:{folder}/{name}", stdout=subprocess.DEVNULL)
+        query(*[f"DELETE FROM {schema}.{table} WHERE file_name = '{name}'" for table in ("raw_events", "bad_events")])
+
     gone = {("subscriptions", active), ("customers", customer), ("plans", annual)}
     assert silver_after == {k: v for k, v in silver.items() if k not in gone}, "replayed old events changed Silver"
     assert gold.items() <= gold_after.items(), "replayed old events changed Gold"
     extra = [(s, row["event_type"]) for (s, n), row in gold_after.items() if (s, n) not in gold]
     assert extra == [(active, "canceled")], f"replayed old events added steps to Gold: {extra}"
     print(f"OK  {len(old)} old events replayed: Silver and Gold did not change", flush=True)
+
+    # 3. Without the bad event, updates succeed again.
+    update_tables()
+    assert read_tables(schema) == (silver_after, gold_after), "deleting the bad event changed Silver or Gold"
+    offsets = int(query(f"SELECT count(DISTINCT kafka_offset) FROM {schema}.raw_events")[0][0][0])
+    assert offsets == position()[1], "Bronze does not hold exactly the events in Kafka"
+    print("OK  after deleting it, the alarm is gone and nothing else changed", flush=True)
     print("ALL CHECKS PASSED")
 
 

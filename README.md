@@ -38,24 +38,25 @@ flowchart TB
         debezium --> kafka["<b>Kafka</b><br/>keeps every change"]
     end
 
-    local --> upload["<b>upload.py</b><br/>sends the new changes as one file, then starts the pipeline"]
+    local --> upload["<b>upload.py</b><br/>sends the new changes as files and runs the pipeline"]
     upload --> databricks
 
     subgraph databricks["Databricks, all described in databricks.yml"]
         direction LR
         landing[/"<b>landing</b><br/>folder for files"/] --> raw["<b>Bronze: raw_events</b><br/>every event as it arrived"]
-        raw --> changes["<b>changes</b><br/>every change once"]
-        changes --> silver["<b>Silver: 3 current tables</b><br/>what exists now<br/><i>for Support</i>"]
-        changes --> gold["<b>Gold: fact_subscription_lifecycle</b><br/>every step and its MRR<br/><i>for Product and Finance</i>"]
+        raw --> silver["<b>Silver: 3 current tables</b><br/>what exists now<br/><i>for Support</i>"]
+        raw --> gold["<b>Gold: fact_subscription_lifecycle</b><br/>every step and its MRR<br/><i>for Product and Finance</i>"]
+        raw --> bad["<b>bad_events</b><br/>skipped, with the reason"]
     end
 ```
 
 1. **Debezium** reads the Postgres change log, so it also sees deletes. Kafka keeps every change.
 2. **`upload.py`** sends the file first and saves its position in Kafka second. A crash can repeat changes, but never lose them.
-3. **`changes`** removes the repeats and orders changes by their position in the Postgres log (LSN).
-4. **Silver and Gold** both read `changes`, so repeated or late events cannot change the result.
+3. **Silver and Gold** read only the new events. They order changes by their position in the Postgres log (LSN), and each change
+   has its own key, so repeated or late events cannot change the result.
+4. **Prices** are added when someone asks: `fact_subscription_lifecycle` is a view that adds the MRR to the stored steps.
 
-The tables are one Databricks declarative pipeline: each file in `pipeline/` describes one table, and Databricks works out the order.
+The tables are one Databricks declarative pipeline: the files in `pipeline/` describe the tables, and Databricks works out the order.
 To see the live graph and how tables depend on each other, open **Jobs & Pipelines > subscription-cdc** in Databricks.
 
 ## Run it
@@ -102,6 +103,23 @@ Docker needs about 3 GB of memory. The commands are for PowerShell.
    ```powershell
    uv run demo.py
    ```
+
+### Live mode
+
+```powershell
+uv run upload.py --follow
+```
+
+This keeps sending changes and keeps the pipeline running, until you press Ctrl+C. A change in Postgres is
+usually in the tables about 20 seconds later, and at most about 30 (measured with 2 changes per second).
+
+- **It uses the free daily quota the whole time**, and no other pipeline can run in your workspace. Use it for short demos.
+- When you stop it, one normal update follows, so nothing is left behind.
+- If your computer crashes, the pipeline keeps running. Run `uv run upload.py` once to stop it, or stop it in Databricks:
+  **Jobs & Pipelines > subscription-cdc-live**, pause it and cancel its run.
+- `bad_events` is filled, but the alarm waits until you stop.
+
+### Pause or delete
 
 `docker compose stop` pauses the containers and keeps the data.
 
@@ -171,9 +189,10 @@ ORDER BY subscriptions DESC
 ```
 
 **Finance: what is MRR now?** For MRR at an earlier moment, add `WHERE changed_at < '2027-01-01'`.
+`steps_without_price` must be 0. Otherwise a plan is missing and MRR is incomplete.
 
 ```sql
-SELECT cast(sum(mrr_delta) AS decimal(18, 2)) AS mrr
+SELECT cast(sum(mrr_delta) AS decimal(18, 2)) AS mrr, count_if(mrr_delta IS NULL) AS steps_without_price
 FROM workspace.subscription_cdc.fact_subscription_lifecycle
 ```
 
@@ -190,7 +209,17 @@ ORDER BY mrr_change DESC
 ## Monitoring
 
 Databricks emails whoever deployed the project when an update of the real tables fails. The test copy sends no emails.
-To see which rule stopped the update, open **Jobs & Pipelines > subscription-cdc** in Databricks.
+To see what failed, open **Jobs & Pipelines > subscription-cdc** in Databricks.
+
+If it is `bad_events_alarm`, some events were skipped and **MRR can be incomplete**. Everything else is up to date. To fix it:
+
+1. See what was skipped and why: `SELECT * FROM workspace.subscription_cdc.bad_events`.
+2. Decide how such an event should count, change the SQL in `pipeline/` and deploy it.
+3. Calculate Silver and Gold again from Bronze, which keeps every event:
+
+   ```powershell
+   databricks bundle run subscription_cdc --full-refresh "customers plans subscriptions lifecycle_steps bad_events"
+   ```
 
 `check_tables.py` sends a bad event on purpose, so running it on the real tables sends one email too.
 
@@ -217,23 +246,21 @@ MRR here means **contracted** MRR: what subscriptions should pay per month, not 
 
 ## How we know it is correct
 
-**On every update**, rules in the pipeline check each row. If one is broken, the update stops with an error and the table keeps
-its last good version.
+**On every update**, the pipeline checks each event:
 
-| Table                         | Rule                                                                  |
-| ----------------------------- | --------------------------------------------------------------------- |
-| `raw_events`                  | Every line in a file can be read                                      |
-| `changes`                     | Every event is complete, and every subscription status is a known one |
-| `subscriptions_current`       | The customer and the plan are filled in                               |
-| `fact_subscription_lifecycle` | The customer and the plan exist, and the MRR is known                 |
+| Problem                                                                              | What happens                                               |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| A line in a file cannot be read                                                      | The update stops, and the file is read again next time     |
+| An event is incomplete, or has an unknown subscription status, billing period or price | It goes to `bad_events` with the reason, and the alarm fails |
+| The plan of a paying subscription is missing                                         | Its MRR is empty, never a wrong number                     |
 
 **On demand**, three checks try to break the pipeline. Run them one at a time: `uv run check_upload.py`, and so on.
 
 | Check             | What it proves                                                                                                                                                        | Takes            |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
 | `check_upload.py` | No change is lost when `upload.py` or Debezium crashes. Runs without Databricks                                                                                       | About 1 minute   |
-| `check_sql.py`    | The SQL and the rules handle rare cases, on made-up events. Never touches a table                                                                                     | Under 1 minute   |
-| `check_tables.py` | On the real tables: every Silver row, every subscription and total MRR match Postgres. Replaying old events changes nothing. A bad event cannot reach Silver or Gold | 5 to 7 minutes   |
+| `check_sql.py`    | The SQL handles rare cases, on made-up events. Never touches a table                                                                                                   | Under 1 minute   |
+| `check_tables.py` | On the real tables: every Silver row, every subscription and total MRR match Postgres. Replaying old events changes nothing. A bad event is skipped and raises the alarm | 5 to 7 minutes   |
 
 `check_upload.py` and `check_tables.py` add made-up changes to Postgres.
 
@@ -245,18 +272,20 @@ SQL: run the other two checks yourself after changing anything in `pipeline/`.
 | Decision                                                  | Why                                                                         | Downside we accept                                              |
 | --------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | Postgres and Kafka run on your computer                   | Free, and nothing to keep running in a cloud                                | The computer must be on to send changes                         |
-| Changes travel as files that `upload.py` sends            | Databricks never needs to reach a database on your computer                 | Tables are updated when you run `upload.py`, not by themselves  |
+| Changes travel as files that `upload.py` sends            | Databricks never needs to reach a database on your computer                 | Tables are updated only while `upload.py` runs                  |
 | All changes go through one Kafka topic with one partition | Keeps them in order, so a subscription never arrives before its customer    | One reader at a time. Plenty for this size                      |
 | Bronze keeps each event as text                           | A new column in Postgres cannot break loading                               | The next table has to unpack the text                           |
 | Order by log position, not by `updated_at`                | Two updates can have the same time                                          | None that matters here                                          |
-| A broken rule stops the update                            | Old numbers are safer than wrong ones                                       | One bad event blocks new data until someone fixes it            |
-| Only Gold checks that customers and plans exist           | Silver needs no joins, so Databricks can update only what changed           | Silver can show a subscription whose customer or plan is missing |
-| Gold is always recalculated                               | With incremental updates, the rules on joined tables failed on good data    | Slower as data grows. Fine up to a few million events           |
+| A bad event is skipped, with an alarm                     | One bad event does not block all other data                                 | MRR can be incomplete until someone fixes it                    |
+| Silver and Gold only read new events                      | An update costs about the same when the history grows                       | A changed rule needs a full recalculation                       |
+| Prices are added when someone asks                        | A new plan and its first subscription can arrive in any order               | Each MRR question reads all steps                               |
+| Deleted rows stay in Silver, marked and hidden            | An old event that arrives late cannot bring them back                       | Deleted customers' details stay in `customers` and in Bronze    |
+| Postgres checks that customers and plans exist            | It refuses a subscription without them, and Kafka keeps the order           | Databricks does not check it again                              |
 
 Limits to know about:
 
 - If Debezium stops during its very first copy of the database, changes made meanwhile can be missed. Delete everything and start again.
-- After a failed update, tables can show different moments until the next good one.
+- Each table is updated by itself, so for a few seconds they can show different moments.
 - Free Edition has a [daily limit](https://docs.databricks.com/aws/en/getting-started/free-edition-limitations). When it is reached, nothing
   runs for the rest of the day, in extreme cases the rest of the month. The data is kept.
 
@@ -265,7 +294,7 @@ Limits to know about:
 | File                                                 | What it is                                                 |
 | ---------------------------------------------------- | ---------------------------------------------------------- |
 | `databricks.yml`                                     | Everything the project owns on Databricks                  |
-| `pipeline/`                                          | The SQL and the rules, one file per table                  |
+| `pipeline/`                                          | The SQL and the rules                                      |
 | `docker-compose.yml`, `connector.json`, `schema.sql` | Postgres, Kafka and Debezium                               |
 | `upload.py`                                          | Sends new changes to Databricks and updates the tables     |
 | `generator.py`                                       | Makes realistic changes in Postgres                        |

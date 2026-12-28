@@ -51,7 +51,20 @@ resources:
         - glob: { include: ./pipeline/** }
       parameters:
         landing_folder: /Volumes/${var.catalog}/${var.schema}/${resources.volumes.landing.name}
+        live: "false"
       configuration:
         # Bad data fails the same way every time, so retries would only spend the free daily quota.
         pipelines.numUpdateRetryAttempts: "0"
         pipelines.maxFlowRetryAttempts: "0"
+
+  jobs:
+    live: # keeps the pipeline running. "upload.py --follow" starts and stops it
+      name: ${resources.pipelines.subscription_cdc.name}-live
+      continuous:
+        pause_status: PAUSED
+      tasks:
+        - task_key: pipeline
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.subscription_cdc.id}
+            parameters:
+              live: "true" # silences bad_events_alarm, which would stop the live pipeline

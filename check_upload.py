@@ -6,7 +6,6 @@ It never contacts Databricks. The files go to a temporary folder, and the real p
 """
 import json
 import pathlib
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,7 +24,7 @@ CONNECTOR = "http://localhost:8083/connectors/subscriptions/"
 def isolate(group, folder):
     """Give upload.py its own position in Kafka, and a local folder in place of the Databricks one."""
     upload.GROUP = group
-    upload.databricks = lambda fs, cp, source, target, **_: shutil.copy(source, folder)
+    upload.send = lambda name, lines, _: pathlib.Path(folder, name).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def compose(*args):
@@ -139,7 +138,7 @@ def main(folder):
     try:
         # 1. Crash upload.py at its two worst moments.
         wait_for(lambda: position()[0] < position()[1], "the first changes")
-        crash_upload("upload.databricks", folder)
+        crash_upload("upload.send", folder)
         print("OK  upload.py crashed before sending its file: position in Kafka unchanged")
         crash_upload("upload.commit", folder)
         print("OK  upload.py crashed after sending its file: position in Kafka unchanged")
