@@ -119,6 +119,8 @@ usually in the tables about 20 seconds later, and at most about 30 (measured wit
   **Jobs & Pipelines > subscription-cdc-live**, pause it and cancel its run.
 - `bad_events` is filled, but the alarm waits until you stop.
 
+### Pause or delete
+
 `docker compose stop` pauses the containers and keeps the data.
 
 To delete everything, run both commands. Never delete only the containers: a new Postgres would not match the tables on Databricks.
