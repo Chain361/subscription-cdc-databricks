@@ -109,7 +109,7 @@ def set_live(pipeline, on):
     databricks("jobs", "update", "--json", json.dumps({"job_id": int(pipeline["live_job"]), "new_settings": settings}))
     if not on:
         databricks("jobs", "cancel-all-runs", "--job-id", pipeline["live_job"])  # pausing does not stop the current run
-        databricks("pipelines", "stop", pipeline["id"], stderr=subprocess.DEVNULL)  # waits until it has stopped
+        databricks("pipelines", "stop", pipeline["id"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # waits until it has stopped
 
 
 def find_pipeline():
